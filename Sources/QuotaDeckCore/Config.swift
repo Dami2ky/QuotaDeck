@@ -18,11 +18,74 @@ public struct RelayConfig: Codable, Hashable {
     }
 }
 
+/// 通用账号(minimax/deepseek/kimi/grok/codex 共用;GLM 因有团队版字段单独建模,
+/// 中转站的 RelayConfig 本身即账号列表)。每账号一个独立卡片与刷新任务。
+public struct AccountConfig: Codable, Hashable, Identifiable {
+    public var aid: UUID
+    public var name: String
+    public var apiKey: String
+    public var enabled: Bool
+
+    public var id: UUID { aid }
+
+    public init(name: String = "", apiKey: String = "", enabled: Bool = true) {
+        self.aid = UUID()
+        self.name = name
+        self.apiKey = apiKey
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case aid, name, apiKey, enabled
+    }
+
+    /// 手写解码:字段缺失时回退默认值,不因手改配置缺键而炸掉整份配置
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        aid = try c.decodeIfPresent(UUID.self, forKey: .aid) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
+}
+
+/// GLM 账号:团队版(?type=2)是账号属性,从 GLMConfig 下沉到账号级
+public struct GLMAccount: Codable, Hashable, Identifiable {
+    public var aid: UUID
+    public var name: String
+    public var apiKey: String
+    public var teamContext: Bool
+    public var enabled: Bool
+
+    public var id: UUID { aid }
+
+    public init(name: String = "", apiKey: String = "", teamContext: Bool = false, enabled: Bool = true) {
+        self.aid = UUID()
+        self.name = name
+        self.apiKey = apiKey
+        self.teamContext = teamContext
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case aid, name, apiKey, teamContext, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        aid = try c.decodeIfPresent(UUID.self, forKey: .aid) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        teamContext = try c.decodeIfPresent(Bool.self, forKey: .teamContext) ?? false
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
+}
+
 public struct GLMConfig: Codable, Hashable {
     public var enabled: Bool
-    /// BigModel Coding Plan 的 API Key(bigmodel.cn 控制台获取)
+    /// 兼容字段:旧版单 key,加载时迁移折入 accounts[0] 后清空,勿再直接使用
     public var apiKey: String
-    /// 团队版套餐(接口加 ?type=2)
+    /// 兼容字段:旧版团队版标记,迁移时随 key 折入首个账号后清空
     public var teamContext: Bool
     /// 无 key 时用 ~/.zcode 本地数据库估算 5 小时窗口
     public var useLocalFallback: Bool
@@ -33,6 +96,8 @@ public struct GLMConfig: Codable, Hashable {
     public var quotaBase: String
     /// MCP 额度查询(需要 ZCode 凭据,通常失败,仅尝试)
     public var mcpEnabled: Bool
+    /// 账号列表(每账号一张卡片);为空时按未配置处理
+    public var accounts: [GLMAccount]
 
     public init(
         enabled: Bool = true,
@@ -42,7 +107,8 @@ public struct GLMConfig: Codable, Hashable {
         assumed5hPromptLimit: Int = 120,
         assumedWeeklyPromptLimit: Int = 500,
         quotaBase: String = "https://open.bigmodel.cn",
-        mcpEnabled: Bool = false
+        mcpEnabled: Bool = false,
+        accounts: [GLMAccount] = []
     ) {
         self.enabled = enabled
         self.apiKey = apiKey
@@ -52,14 +118,15 @@ public struct GLMConfig: Codable, Hashable {
         self.assumedWeeklyPromptLimit = assumedWeeklyPromptLimit
         self.quotaBase = quotaBase
         self.mcpEnabled = mcpEnabled
+        self.accounts = accounts
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, apiKey, teamContext, useLocalFallback
-        case assumed5hPromptLimit, assumedWeeklyPromptLimit, quotaBase, mcpEnabled
+        case assumed5hPromptLimit, assumedWeeklyPromptLimit, quotaBase, mcpEnabled, accounts
     }
 
-    /// 手写解码:老配置缺新字段(如周上限)时回退默认值
+    /// 手写解码:老配置缺新字段(如周上限、账号列表)时回退默认值
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
@@ -70,16 +137,34 @@ public struct GLMConfig: Codable, Hashable {
         assumedWeeklyPromptLimit = try c.decodeIfPresent(Int.self, forKey: .assumedWeeklyPromptLimit) ?? 500
         quotaBase = try c.decodeIfPresent(String.self, forKey: .quotaBase) ?? "https://open.bigmodel.cn"
         mcpEnabled = try c.decodeIfPresent(Bool.self, forKey: .mcpEnabled) ?? false
+        accounts = try c.decodeIfPresent([GLMAccount].self, forKey: .accounts) ?? []
     }
 }
 
 public struct KeyedProviderConfig: Codable, Hashable {
     public var enabled: Bool
+    /// 兼容字段:旧版单 key,加载时迁移折入 accounts[0] 后清空,勿再直接使用
     public var apiKey: String
+    /// 账号列表(每账号一张卡片);为空时按未配置处理
+    public var accounts: [AccountConfig]
 
-    public init(enabled: Bool = false, apiKey: String = "") {
+    public init(enabled: Bool = false, apiKey: String = "", accounts: [AccountConfig] = []) {
         self.enabled = enabled
         self.apiKey = apiKey
+        self.accounts = accounts
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, apiKey, accounts
+    }
+
+    /// 手写解码:老配置缺 accounts 键时回退空列表——若用合成解码,
+    /// 缺键会让整份 AppConfig 解码失败而静默重置,丢掉全部 key
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        accounts = try c.decodeIfPresent([AccountConfig].self, forKey: .accounts) ?? []
     }
 }
 
@@ -165,6 +250,7 @@ public enum ConfigStore {
            let cfg = try? JSONDecoder().decode(AppConfig.self, from: data) {
             var merged = cfg
             migrateMinimax(cfg: &merged)
+            migrateAccounts(cfg: &merged)
             return merged
         }
         var cfg = AppConfig()
@@ -172,6 +258,7 @@ public enum ConfigStore {
             cfg.relays = [detected]
         }
         migrateMinimax(cfg: &cfg)
+        migrateAccounts(cfg: &cfg)
         try? cfg.save()
         return cfg
     }
@@ -200,6 +287,34 @@ public enum ConfigStore {
            let token = claudeAnthropicValue("ANTHROPIC_AUTH_TOKEN") {
             cfg.minimax.apiKey = token
             cfg.minimax.enabled = true
+            changed = true
+        }
+        if changed { try? cfg.save() }
+    }
+
+    /// 多账号迁移(幂等):旧版单 key 字段折入 accounts[0](名"主账号"),
+    /// 随后清空旧字段避免双份真值;accounts 已非空则不动
+    static func migrateAccounts(cfg: inout AppConfig) {
+        var changed = false
+        func foldKeyed(_ keyed: inout KeyedProviderConfig) {
+            guard keyed.accounts.isEmpty, !keyed.apiKey.isEmpty else { return }
+            keyed.accounts = [AccountConfig(name: "主账号", apiKey: keyed.apiKey)]
+            keyed.apiKey = ""
+            changed = true
+        }
+        foldKeyed(&cfg.minimax)
+        foldKeyed(&cfg.deepseek)
+        foldKeyed(&cfg.kimi)
+        foldKeyed(&cfg.grok)
+        foldKeyed(&cfg.codex)
+        if cfg.glm.accounts.isEmpty, !cfg.glm.apiKey.isEmpty {
+            cfg.glm.accounts = [GLMAccount(
+                name: "主账号",
+                apiKey: cfg.glm.apiKey,
+                teamContext: cfg.glm.teamContext
+            )]
+            cfg.glm.apiKey = ""
+            cfg.glm.teamContext = false
             changed = true
         }
         if changed { try? cfg.save() }

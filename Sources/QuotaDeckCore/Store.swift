@@ -70,21 +70,43 @@ public final class Store: ObservableObject {
         // 追加未启用的占位,让总览可见
         let placeholders = ProviderRegistry.placeholderStatuses(for: config)
         let activeIds = providers.map(\.id)
+        // 多条目模式下占位 id(无冒号)与活动条目 id(家族:aid)不同名,家族激活后旧占位需显式清掉
+        let activeFamilies = Set(activeIds.compactMap { $0.split(separator: ":", maxSplits: 1).first.map(String.init) })
+        statuses.removeAll { $0.id.firstIndex(of: ":") == nil && activeFamilies.contains($0.id) }
         let known = Set(statuses.map(\.id))
         let extra = placeholders.filter { !activeIds.contains($0.id) && !known.contains($0.id) }
         statuses.append(contentsOf: extra)
         sortStatusesByUserOrder()
     }
 
-    /// 立即按用户排序重排(不等下一轮刷新);中转站条目归入 relays 槽位
+    /// 立即按用户排序重排(不等下一轮刷新);多条目 id(relay:xxx / 家族:aid)归入对应家族槽位,
+    /// 同家族内按配置里的条目顺序(中转站数组 / 账号列表)
     func sortStatusesByUserOrder() {
         let order = ProviderRegistry.normalizedOrder(config.providerOrder)
-        func rank(_ id: String) -> Int {
-            let family = id.hasPrefix("relay:") ? "relays" : id
+        func familyRank(_ id: String) -> Int {
+            let family = id.split(separator: ":", maxSplits: 1).first.map(String.init) ?? id
             return order.firstIndex(of: family) ?? order.count
         }
+        // 条目的家族内次序:取自配置数组下标;家族占位(无冒号)排在家族末尾
+        var entryRank: [String: Int] = [:]
+        for (i, r) in config.relays.enumerated() { entryRank["relay:" + r.name] = i }
+        let keyedLists = [config.minimax.accounts, config.deepseek.accounts,
+                          config.kimi.accounts, config.grok.accounts, config.codex.accounts]
+        for accounts in keyedLists {
+            for (i, a) in accounts.enumerated() { entryRank[a.aid.uuidString] = i }
+        }
+        for (i, a) in config.glm.accounts.enumerated() { entryRank[a.aid.uuidString] = i }
+        func subRank(_ id: String) -> Int {
+            guard id.contains(":") else { return Int.max }
+            let tail = String(id.split(separator: ":", maxSplits: 1)[1])
+            return entryRank[tail] ?? Int.max
+        }
         statuses.sort {
-            rank($0.id) == rank($1.id) ? $0.name < $1.name : rank($0.id) < rank($1.id)
+            let f0 = familyRank($0.id), f1 = familyRank($1.id)
+            if f0 != f1 { return f0 < f1 }
+            let s0 = subRank($0.id), s1 = subRank($1.id)
+            if s0 != s1 { return s0 < s1 }
+            return $0.name < $1.name
         }
     }
 
@@ -149,10 +171,13 @@ public final class Store: ObservableObject {
         var merged: [ProviderStatus] = []
         let byId = Dictionary(results.map { ($0.1.id, $0.1) }, uniquingKeysWith: { first, _ in first })
         merged = list.compactMap { byId[$0.id] }
-        // 保留未启用的占位;已停用/移除的中转站条目(id 动态)不残留
-        let activeIds = Set(list.map(\.id))
+        // 保留未启用的家族占位;多条目(中转站/账号,id 含 ":")只由 list 提供,
+        // 停用/移除即不残留;家族已有活动条目时旧占位也一并清掉
+        let activeFamilies = Set(list.compactMap { $0.id.split(separator: ":", maxSplits: 1).first.map(String.init) })
         merged.append(contentsOf: statuses.filter {
-            !$0.id.hasPrefix("relay:") && !activeIds.contains($0.id) && $0.windows.isEmpty
+            !$0.id.contains(":")
+                && !activeFamilies.contains($0.id)
+                && $0.windows.isEmpty
         })
         statuses = merged
         lastRefresh = started
@@ -163,19 +188,31 @@ public final class Store: ObservableObject {
 
     /// 菜单栏摘要:最紧张的一个窗口
     public var menuTitle: String {
-        let candidates = statuses.flatMap { s -> [(String, QuotaWindow)] in
-            s.windows.map { (s.name, $0) }
+        let candidates = statuses.flatMap { s -> [(String, String, QuotaWindow)] in
+            s.windows.map { (s.id, s.name, $0) }
         }
-        .filter { $0.1.remainingFraction != nil }
+        .filter { $0.2.remainingFraction != nil }
         guard let worst = candidates.min(by: {
-            ($0.1.remainingFraction ?? 1) < ($1.1.remainingFraction ?? 1)
+            ($0.2.remainingFraction ?? 1) < ($1.2.remainingFraction ?? 1)
         }) else {
             return "QuotaDeck"
         }
-        let pct = Int(((worst.1.remainingFraction ?? 1) * 100).rounded())
-        let short = worst.1.kind == .weekly ? "周" : (worst.1.kind == .fiveHour ? "5h" : "")
-        let name = worst.0.prefix(6)
+        let pct = Int(((worst.2.remainingFraction ?? 1) * 100).rounded())
+        let short = worst.2.kind == .weekly ? "周" : (worst.2.kind == .fiveHour ? "5h" : "")
+        let name = menuShortName(id: worst.0, name: worst.1)
         return short.isEmpty ? "\(name) \(pct)%" : "\(name) \(short) \(pct)%"
+    }
+
+    /// 菜单栏缩略名:账号条目(id 含 ":" 且非中转站)取「家族短名·账号名」(如 GLM·主号),
+    /// 其余维持 prefix(6)
+    private func menuShortName(id: String, name: String) -> String {
+        guard id.contains(":"), !id.hasPrefix("relay:") else { return String(name.prefix(6)) }
+        let parts = name.split(separator: "·", maxSplits: 1)
+        guard parts.count == 2 else { return String(name.prefix(6)) }
+        let family = parts[0].split(separator: "/").first.map {
+            $0.trimmingCharacters(in: .whitespaces)
+        } ?? String(parts[0])
+        return family + "·" + String(parts[1])
     }
 
     /// 手动编辑配置后调用

@@ -5,13 +5,15 @@ import Foundation
 /// 官方接口:GET https://api.kimi.com/coding/v1/usages  Authorization: Bearer sk-kimi-...
 /// (Key 在 Kimi Code 控制台创建,不是 Moonshot 开放平台的 key)
 public struct KimiProvider: QuotaProvider {
-    public let id = "kimi"
-    public let displayName = "Kimi"
+    public let account: AccountConfig
     let http = SimpleHTTP()
 
-    public init() {}
+    public var id: String { "kimi:" + account.aid.uuidString }
+    public var displayName: String { "Kimi" + (account.name.isEmpty ? "" : "·" + account.name) }
 
-    public func isConfigured(_ cfg: AppConfig) -> Bool { !cfg.kimi.apiKey.isEmpty }
+    public init(account: AccountConfig) { self.account = account }
+
+    public func isConfigured(_ cfg: AppConfig) -> Bool { !account.apiKey.isEmpty }
 
     public func fetch(_ cfg: AppConfig) async -> ProviderStatus {
         var status = ProviderStatus(id: id, name: displayName, subtitle: "Kimi Coding Plan", state: .ok)
@@ -23,7 +25,7 @@ public struct KimiProvider: QuotaProvider {
         do {
             let (data, resp) = try await http.get(
                 "https://api.kimi.com/coding/v1/usages",
-                headers: SimpleHTTP.bearer(cfg.kimi.apiKey)
+                headers: SimpleHTTP.bearer(account.apiKey)
             )
             status.rawResponse = SimpleHTTP.diagnoseText(data, statusCode: resp.statusCode)
             guard let obj = JSON.parse(data) else {
@@ -96,13 +98,15 @@ public struct KimiProvider: QuotaProvider {
 /// xAI 官方管理接口查余额/credits:
 ///   GET https://api.x.ai/v1/api-key  Authorization: Bearer <xai key>
 public struct GrokProvider: QuotaProvider {
-    public let id = "grok"
-    public let displayName = "Grok"
+    public let account: AccountConfig
     let http = SimpleHTTP()
 
-    public init() {}
+    public var id: String { "grok:" + account.aid.uuidString }
+    public var displayName: String { "Grok" + (account.name.isEmpty ? "" : "·" + account.name) }
 
-    public func isConfigured(_ cfg: AppConfig) -> Bool { !cfg.grok.apiKey.isEmpty }
+    public init(account: AccountConfig) { self.account = account }
+
+    public func isConfigured(_ cfg: AppConfig) -> Bool { !account.apiKey.isEmpty }
 
     public func fetch(_ cfg: AppConfig) async -> ProviderStatus {
         var status = ProviderStatus(id: id, name: displayName, subtitle: "xAI API", state: .ok)
@@ -114,7 +118,7 @@ public struct GrokProvider: QuotaProvider {
         do {
             let (data, resp) = try await http.get(
                 "https://api.x.ai/v1/api-key",
-                headers: SimpleHTTP.bearer(cfg.grok.apiKey)
+                headers: SimpleHTTP.bearer(account.apiKey)
             )
             status.rawResponse = SimpleHTTP.diagnoseText(data, statusCode: resp.statusCode)
             guard let obj = JSON.parse(data) else {
@@ -162,29 +166,37 @@ public struct GrokProvider: QuotaProvider {
 /// 非官方接口(社区通用):GET https://chatgpt.com/backend-api/rate_limits
 /// 凭据优先读 ~/.codex/auth.json 的 access_token(订阅模式),否则提示未配置。
 public struct CodexProvider: QuotaProvider {
-    public let id = "codex"
-    public let displayName = "Codex"
+    /// nil = 无可查账号,读本机 ~/.codex 订阅;非 nil 时 key 为空则该条目提示未配置
+    public let account: AccountConfig?
     let http = SimpleHTTP()
 
-    public init() {}
+    public var id: String { "codex:" + (account?.aid.uuidString ?? "local") }
+    public var displayName: String {
+        guard let account else { return "Codex" }
+        return "Codex" + (account.name.isEmpty ? "" : "·" + account.name)
+    }
+
+    public init(account: AccountConfig?) { self.account = account }
 
     public func isConfigured(_ cfg: AppConfig) -> Bool {
-        !cfg.codex.apiKey.isEmpty || localAccessToken() != nil
+        (account?.apiKey.isEmpty == false) || localAccessToken() != nil
     }
 
     public func fetch(_ cfg: AppConfig) async -> ProviderStatus {
         var status = ProviderStatus(id: id, name: displayName, subtitle: "ChatGPT 订阅", state: .ok)
 
         let token: String?
-        if !cfg.codex.apiKey.isEmpty {
-            token = cfg.codex.apiKey
-        } else if let local = localAccessToken() {
+        if let account, !account.apiKey.isEmpty {
+            token = account.apiKey
+        } else if account == nil, let local = localAccessToken() {
             token = local
             status.subtitle = "ChatGPT 订阅 · 本机 ~/.codex"
         } else {
             status.state = .notConfigured
-            status.errorMessage = "本机 ~/.codex 为 API Key/中转模式,无订阅额度;如需查询请在集成页填 ChatGPT 访问令牌"
-            status.rawResponse = "~/.codex/auth.json 仅含 OPENAI_API_KEY"
+            status.errorMessage = account == nil
+                ? "本机 ~/.codex 为 API Key/中转模式,无订阅额度;如需查询请在集成页填 ChatGPT 访问令牌"
+                : "该账号未填访问令牌;本机 ~/.codex 仅在未添加账号时使用"
+            status.rawResponse = account == nil ? "~/.codex/auth.json 仅含 OPENAI_API_KEY" : nil
             return status
         }
 

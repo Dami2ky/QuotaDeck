@@ -9,28 +9,36 @@ import Foundation
 ///   GET https://zcode.z.ai/api/v1/mcp/usage → { total_usage:{used,limit,remaining}, next_refresh_at }
 /// 无 key 时回退:读 ~/.zcode/cli/db/db.sqlite 本地估算 5 小时窗口。
 public struct GLMProvider: QuotaProvider {
-    public let id = "glm"
-    public let displayName = "GLM / Z.ai"
+    /// 该条目对应的账号(key/团队版为账号属性)
+    public let account: GLMAccount
+    /// 家族级设置(基址 / MCP / 本地估算上限)
+    public let family: GLMConfig
     let http = SimpleHTTP()
 
-    public init() {}
+    public var id: String { "glm:" + account.aid.uuidString }
+    public var displayName: String { "GLM / Z.ai" + (account.name.isEmpty ? "" : "·" + account.name) }
+
+    public init(account: GLMAccount, family: GLMConfig) {
+        self.account = account
+        self.family = family
+    }
 
     public func isConfigured(_ cfg: AppConfig) -> Bool {
-        cfg.glm.enabled && (!cfg.glm.apiKey.isEmpty || cfg.glm.useLocalFallback)
+        cfg.glm.enabled && (!account.apiKey.isEmpty || family.useLocalFallback)
     }
 
     public func fetch(_ cfg: AppConfig) async -> ProviderStatus {
         var status = ProviderStatus(
             id: id, name: displayName,
-            subtitle: cfg.glm.teamContext ? "BigModel Coding Plan · 团队版" : "BigModel Coding Plan",
+            subtitle: account.teamContext ? "BigModel Coding Plan · 团队版" : "BigModel Coding Plan",
             state: .ok
         )
         var raws: [String] = []
 
         var gotRemote = false
-        if !cfg.glm.apiKey.isEmpty {
+        if !account.apiKey.isEmpty {
             do {
-                let (win, level) = try await fetchQuotaLimit(cfg, &raws)
+                let (win, level) = try await fetchQuotaLimit(&raws)
                 status.windows.append(contentsOf: win)
                 gotRemote = !win.isEmpty
                 if let level, !level.isEmpty {
@@ -39,16 +47,16 @@ public struct GLMProvider: QuotaProvider {
             } catch {
                 raws.append("quota/limit 失败: \(error.localizedDescription)")
             }
-            if cfg.glm.mcpEnabled {
-                if let mcp = try? await fetchMcpUsage(cfg, &raws) {
+            if family.mcpEnabled {
+                if let mcp = try? await fetchMcpUsage(&raws) {
                     status.windows.append(mcp)
                 }
             }
         }
 
-        if !gotRemote, cfg.glm.useLocalFallback, let snap = ZCodeLocal.snapshot() {
+        if !gotRemote, family.useLocalFallback, let snap = ZCodeLocal.snapshot() {
             // 本地估算:5 小时窗口 + 周(7 天滚动)窗口
-            let limit = max(1, cfg.glm.assumed5hPromptLimit)
+            let limit = max(1, family.assumed5hPromptLimit)
             let frac = max(0, 1.0 - Double(snap.promptsInWindow) / Double(limit))
             status.windows.append(QuotaWindow(
                 kind: .fiveHour,
@@ -58,7 +66,7 @@ public struct GLMProvider: QuotaProvider {
                 detail: "本地估算:窗口内 \(snap.promptsInWindow)/\(limit) prompts · 近24h \(snap.promptsIn24h)",
                 source: .localEstimate
             ))
-            let wLimit = max(1, cfg.glm.assumedWeeklyPromptLimit)
+            let wLimit = max(1, family.assumedWeeklyPromptLimit)
             let wFrac = max(0, 1.0 - Double(snap.promptsIn7d) / Double(wLimit))
             status.windows.append(QuotaWindow(
                 kind: .weekly,
@@ -75,7 +83,7 @@ public struct GLMProvider: QuotaProvider {
 
         status.rawResponse = raws.joined(separator: "\n\n")
         if status.windows.isEmpty {
-            if !cfg.glm.apiKey.isEmpty {
+            if !account.apiKey.isEmpty {
                 status.state = .error
                 status.errorMessage = "API 查询失败,且本地无用量数据(详见诊断)"
             } else {
@@ -88,13 +96,13 @@ public struct GLMProvider: QuotaProvider {
     }
 
     /// quota/limit 接口 → (窗口列表, 套餐档位)
-    func fetchQuotaLimit(_ cfg: AppConfig, _ raws: inout [String]) async throws -> ([QuotaWindow], String?) {
-        var base = cfg.glm.quotaBase
+    func fetchQuotaLimit(_ raws: inout [String]) async throws -> ([QuotaWindow], String?) {
+        var base = family.quotaBase
         if base.hasSuffix("/") { base.removeLast() }
         var url = base + "/api/monitor/usage/quota/limit"
-        if cfg.glm.teamContext { url += "?type=2" }
+        if account.teamContext { url += "?type=2" }
 
-        let (data, resp) = try await http.get(url, headers: SimpleHTTP.bearer(cfg.glm.apiKey))
+        let (data, resp) = try await http.get(url, headers: SimpleHTTP.bearer(account.apiKey))
         raws.append("[quota/limit] " + SimpleHTTP.diagnoseText(data, statusCode: resp.statusCode))
         guard let obj = JSON.parse(data),
               let dataObj = JSON.dict(obj)?["data"],
@@ -163,10 +171,10 @@ public struct GLMProvider: QuotaProvider {
     }
 
     /// MCP 额度(zcode.z.ai,通常需 ZCode 在线凭据;失败静默)
-    func fetchMcpUsage(_ cfg: AppConfig, _ raws: inout [String]) async throws -> QuotaWindow? {
+    func fetchMcpUsage(_ raws: inout [String]) async throws -> QuotaWindow? {
         let url = "https://zcode.z.ai/api/v1/mcp/usage"
         do {
-            let (data, resp) = try await http.get(url, headers: SimpleHTTP.bearer(cfg.glm.apiKey))
+            let (data, resp) = try await http.get(url, headers: SimpleHTTP.bearer(account.apiKey))
             raws.append("[mcp/usage] " + SimpleHTTP.diagnoseText(data, statusCode: resp.statusCode))
             guard let obj = JSON.parse(data),
                   let total = JSON.dict(JSON.dict(obj)?["total_usage"]) else { return nil }

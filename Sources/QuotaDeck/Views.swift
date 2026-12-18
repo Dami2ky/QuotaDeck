@@ -259,17 +259,64 @@ struct IntegrationsView: View {
         store.config.providerOrder = order
     }
 
+    /// 通用账号列表(名称 + Key + 启用 + 删除)+ 添加按钮;每账号一张卡片
+    @ViewBuilder
+    private func accountList(
+        _ accounts: Binding<[AccountConfig]>,
+        keyPlaceholder: String
+    ) -> some View {
+        ForEach(accounts) { $a in
+            GroupBox {
+                VStack(spacing: 8) {
+                    HStack {
+                        TextField("名称(如 主号/小号)", text: $a.name)
+                        Toggle("启用", isOn: $a.enabled)
+                        Button {
+                            accounts.wrappedValue.removeAll { $0.aid == a.aid }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    SecureField(keyPlaceholder, text: $a.apiKey)
+                }
+            }
+        }
+        Button("添加账号") {
+            accounts.wrappedValue.append(AccountConfig(name: "账号 \(accounts.wrappedValue.count + 1)"))
+        }
+    }
+
     @ViewBuilder
     private func familySection(_ fid: String) -> some View {
         switch fid {
         case "glm":
-            Section("GLM / Z.ai · Coding Plan") {
+            Section("GLM / Z.ai · Coding Plan(每账号一张卡片)") {
                 Toggle("启用", isOn: $store.config.glm.enabled)
-                SecureField("API Key(bigmodel.cn 控制台)", text: $store.config.glm.apiKey)
+                ForEach($store.config.glm.accounts) { $a in
+                    GroupBox {
+                        VStack(spacing: 8) {
+                            HStack {
+                                TextField("名称(如 主号/小号)", text: $a.name)
+                                Toggle("团队版", isOn: $a.teamContext)
+                                Toggle("启用", isOn: $a.enabled)
+                                Button {
+                                    store.config.glm.accounts.removeAll { $0.aid == a.aid }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            SecureField("API Key(bigmodel.cn 控制台)", text: $a.apiKey)
+                        }
+                    }
+                }
+                Button("添加 GLM 账号") {
+                    store.config.glm.accounts.append(GLMAccount(name: "账号 \(store.config.glm.accounts.count + 1)"))
+                }
                 HStack {
                     TextField("接口基址", text: $store.config.glm.quotaBase)
                 }
-                Toggle("团队版套餐(?type=2)", isOn: $store.config.glm.teamContext)
                 Toggle("查询 MCP 额度", isOn: $store.config.glm.mcpEnabled)
                 Divider()
                 Toggle("无 Key 时本地估算(ZCode 用量库)", isOn: $store.config.glm.useLocalFallback)
@@ -281,14 +328,14 @@ struct IntegrationsView: View {
         case "minimax":
             Section("MiniMax · Token Plan 直连") {
                 Toggle("启用", isOn: $store.config.minimax.enabled)
-                SecureField("API Key(platform.minimaxi.com)", text: $store.config.minimax.apiKey)
-                Text("查询 api.minimaxi.com/v1/token_plan/remains。Claude Code 走 MiniMax 时已自动复用其 token;若查询报错,请改填平台控制台的 Key。")
+                accountList($store.config.minimax.accounts, keyPlaceholder: "API Key(platform.minimaxi.com)")
+                Text("查询 api.minimaxi.com/v1/token_plan/remains。Claude Code 走 MiniMax 时已自动迁移为其「主账号」;若查询报错,请改填平台控制台的 Key。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         case "deepseek":
             Section("DeepSeek · 开放平台余额") {
                 Toggle("启用", isOn: $store.config.deepseek.enabled)
-                SecureField("API Key(sk-...,platform.deepseek.com)", text: $store.config.deepseek.apiKey)
+                accountList($store.config.deepseek.accounts, keyPlaceholder: "API Key(sk-...,platform.deepseek.com)")
             }
         case "relays":
             Section("中转站(new-api / one-api 兼容)") {
@@ -317,18 +364,18 @@ struct IntegrationsView: View {
         case "kimi":
             Section("Kimi · Coding Plan") {
                 Toggle("启用", isOn: $store.config.kimi.enabled)
-                SecureField("API Key(sk-kimi-...,Kimi Code 控制台)", text: $store.config.kimi.apiKey)
+                accountList($store.config.kimi.accounts, keyPlaceholder: "API Key(sk-kimi-...,Kimi Code 控制台)")
             }
         case "grok":
             Section("Grok · xAI") {
                 Toggle("启用", isOn: $store.config.grok.enabled)
-                SecureField("API Key(console.x.ai)", text: $store.config.grok.apiKey)
+                accountList($store.config.grok.accounts, keyPlaceholder: "API Key(console.x.ai)")
             }
         case "codex":
             Section("Codex · ChatGPT 订阅") {
                 Toggle("启用", isOn: $store.config.codex.enabled)
-                SecureField("访问令牌(留空则读本机 ~/.codex)", text: $store.config.codex.apiKey)
-                Text("本机 ~/.codex 为 API Key/中转模式时无订阅额度可查。")
+                accountList($store.config.codex.accounts, keyPlaceholder: "访问令牌(ChatGPT 订阅)")
+                Text("未添加账号时自动读本机 ~/.codex;本机为 API Key/中转模式时无订阅额度可查。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         default:

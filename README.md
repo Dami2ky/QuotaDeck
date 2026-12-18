@@ -2,8 +2,9 @@
 
 macOS 菜单栏应用:集中查看所有 AI Coding Plan 的 **5 小时余量 / 周余量 / 余额**,像 QuotaBar 一样以卡片+进度条展示。
 
-- 菜单栏常驻显示当前最紧张的额度(如 `GLM / Z.ai 5h 98%`)
-- 管理窗口四页:**总览**(卡片)/ **集成**(配置各家 key)/ **统计**(刷新历史)/ **诊断**(原始响应)
+- 菜单栏常驻显示当前最紧张的额度(如 `GLM / Z.ai 5h 98%`,多账号条目显示 `GLM·主号 5h 98%`)
+- **通用多账号**(v0.3.0):GLM / MiniMax / DeepSeek / Kimi / Grok / Codex 每家均可添加多个账号,同一家多账号同时上卡、独立刷新;旧单 key 配置首次加载自动无损迁移为「主账号」
+- 管理窗口四页:**总览**(卡片)/ **集成**(配置各家账号与 key)/ **统计**(刷新历史)/ **诊断**(原始响应)
 - 纯 Swift(SPM + SwiftUI + libsqlite3),零第三方依赖,release 构建约 1.2MB
 
 ## 快速开始
@@ -26,6 +27,8 @@ swift run QuotaDeckCLI --raw      # 附带各接口原始响应
 
 ## 各家接入方式
 
+> **多账号(v0.3.0 起)**:Key 类厂商均为账号列表——集成页可添加多个账号(各填各的 key),每账号一张卡片独立查询;GLM 的团队版(`?type=2`)为账号级选项;中转站本就支持多条目。旧版单 key 配置加载时自动折入「主账号」,无需手动迁移。
+
 | 家 | 数据来源 | 需要什么 |
 |---|---|---|
 | **GLM / Z.ai** | ① API:`GET https://open.bigmodel.cn/api/monitor/usage/quota/limit`(协议与 ZCode 官方一致,返回 `data.limits[]`,含 TIME_LIMIT 五小时窗口与周窗口的 usage/remaining/percentage/nextResetTime;团队版加 `?type=2`)② 无 key 回退:读 `~/.zcode/cli/db/db.sqlite` 的 `turn_usage` 表本地估算 **5 小时 + 周(7 天滚动)双窗口**(上限均可在集成页配置) | BigModel Coding Plan 的 API Key([bigmodel.cn 控制台](https://bigmodel.cn));不填也能本地估算 |
@@ -38,7 +41,7 @@ swift run QuotaDeckCLI --raw      # 附带各接口原始响应
 
 ## 设计说明
 
-- **Provider 插件式架构**(`Sources/QuotaDeckCore/`):每家一个 `QuotaProvider` 实现,互不影响,加一家只需新增一个 struct 并注册。
+- **Provider 插件式架构**(`Sources/QuotaDeckCore/`):每家一个 `QuotaProvider` 实现,互不影响,加一家只需新增一个 struct 并注册;Key 类厂商按每账号一个实例装配(条目 id `家族:aid`),同一家多账号并行刷新。
 - **GLM 无公开文档**:配额接口协议是从本机 ZCode 3.14.5 的 host 源码(`app.asar`)逆向得到的,字段解析做了宽松处理,结构变化时看"诊断"页原始响应即可校准。
 - **本地估算算法**:按锚定窗口(窗口从窗口内第一条记录起算,跨度 5 小时,越过关闭时刻则重新开窗)统计 prompt 数,上限可在集成页配置(默认 120)。
 - **直连网络**:内置 URLSession 禁用代理(系统代理常指向未运行的本地端口),目标接口均为直连可达。

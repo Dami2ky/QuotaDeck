@@ -15,15 +15,15 @@ import Foundation
 ///   - legacy count:坑——current_interval_usage_count 名为"已用"实为「剩余」数
 /// 全 0 且无百分比的模型不产出窗口(宁缺勿假 0%)。
 public struct MiniMaxProvider: QuotaProvider {
-    public let id = "minimax"
-    public let displayName = "MiniMax"
+    public let account: AccountConfig
     let http = SimpleHTTP()
 
-    public init() {}
+    public var id: String { "minimax:" + account.aid.uuidString }
+    public var displayName: String { "MiniMax" + (account.name.isEmpty ? "" : "·" + account.name) }
 
-    public func isConfigured(_ cfg: AppConfig) -> Bool {
-        cfg.minimax.enabled && !cfg.minimax.apiKey.isEmpty
-    }
+    public init(account: AccountConfig) { self.account = account }
+
+    public func isConfigured(_ cfg: AppConfig) -> Bool { !account.apiKey.isEmpty }
 
     public func fetch(_ cfg: AppConfig) async -> ProviderStatus {
         var status = ProviderStatus(id: id, name: displayName, subtitle: "Token Plan · 直连", state: .ok)
@@ -35,7 +35,7 @@ public struct MiniMaxProvider: QuotaProvider {
         do {
             let (data, resp) = try await http.get(
                 "https://api.minimaxi.com/v1/token_plan/remains",
-                headers: SimpleHTTP.bearer(cfg.minimax.apiKey)
+                headers: SimpleHTTP.bearer(account.apiKey)
             )
             status.rawResponse = SimpleHTTP.diagnoseText(data, statusCode: resp.statusCode)
             guard let obj = JSON.parse(data) else {
@@ -123,15 +123,15 @@ public struct MiniMaxProvider: QuotaProvider {
 ///        total_balance: "110.00", granted_balance: "10.00", topped_up_balance: "100.00" }] }
 /// (金额为字符串,支持多币种条目)
 public struct DeepSeekProvider: QuotaProvider {
-    public let id = "deepseek"
-    public let displayName = "DeepSeek"
+    public let account: AccountConfig
     let http = SimpleHTTP()
 
-    public init() {}
+    public var id: String { "deepseek:" + account.aid.uuidString }
+    public var displayName: String { "DeepSeek" + (account.name.isEmpty ? "" : "·" + account.name) }
 
-    public func isConfigured(_ cfg: AppConfig) -> Bool {
-        cfg.deepseek.enabled && !cfg.deepseek.apiKey.isEmpty
-    }
+    public init(account: AccountConfig) { self.account = account }
+
+    public func isConfigured(_ cfg: AppConfig) -> Bool { !account.apiKey.isEmpty }
 
     public func fetch(_ cfg: AppConfig) async -> ProviderStatus {
         var status = ProviderStatus(id: id, name: displayName, subtitle: "开放平台 · 按量余额", state: .ok)
@@ -143,7 +143,7 @@ public struct DeepSeekProvider: QuotaProvider {
         do {
             let (data, resp) = try await http.get(
                 "https://api.deepseek.com/user/balance",
-                headers: SimpleHTTP.bearer(cfg.deepseek.apiKey)
+                headers: SimpleHTTP.bearer(account.apiKey)
             )
             status.rawResponse = SimpleHTTP.diagnoseText(data, statusCode: resp.statusCode)
             guard let obj = JSON.parse(data),
