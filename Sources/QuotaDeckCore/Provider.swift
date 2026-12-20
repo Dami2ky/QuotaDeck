@@ -69,34 +69,29 @@ public enum ProviderRegistry {
     /// 纯本地估算的隐式 GLM 账号(无 key 时兜底)
     static let implicitGLMLocal = GLMAccount(name: "本地估算")
 
-    /// 未配置/停用的家也展示出来(置灰),让用户知道可以开;顺序同用户排序
+    /// 占位卡:只给「开关开着但还没加账号」的家(提示用户去配)。
+    /// 开关关掉的家彻底不显示——「启用」是总开关,关了就是不想看这一家。
+    /// 顺序同用户排序。
     public static func placeholderStatuses(for cfg: AppConfig) -> [ProviderStatus] {
         var byFamily: [String: [ProviderStatus]] = [:]
 
-        // GLM:停用 → 已停用;启用但无启用账号且未开本地估算 → 未添加账号
+        // GLM:启用但无启用账号且未开本地估算 → 未添加账号
         // (开了本地估算时无账号也有实际条目,不放占位)
-        if !cfg.glm.enabled {
-            byFamily["glm"] = [ProviderStatus(id: "glm", name: "GLM / Z.ai", state: .disabled)]
-        } else if cfg.glm.accounts.filter(\.enabled).isEmpty, !cfg.glm.useLocalFallback {
+        if cfg.glm.enabled, cfg.glm.accounts.filter(\.enabled).isEmpty, !cfg.glm.useLocalFallback {
             byFamily["glm"] = [ProviderStatus(id: "glm", name: "GLM / Z.ai", subtitle: "未添加账号", state: .notConfigured)]
         }
 
-        // Key 类厂商:停用 → 未配置;启用但无启用账号 → 未添加账号
+        // Key 类厂商:启用但无启用账号 → 未添加账号;停用则不显示
         func keyedPlaceholder(_ fid: String, _ name: String, _ subtitle: String, _ fam: KeyedProviderConfig) {
-            if !fam.enabled {
-                byFamily[fid] = [ProviderStatus(id: fid, name: name, subtitle: subtitle, state: .notConfigured)]
-            } else if fam.accounts.filter(\.enabled).isEmpty {
-                byFamily[fid] = [ProviderStatus(id: fid, name: name, subtitle: subtitle + " · 未添加账号", state: .notConfigured)]
-            }
+            guard fam.enabled, fam.accounts.filter(\.enabled).isEmpty else { return }
+            byFamily[fid] = [ProviderStatus(id: fid, name: name, subtitle: subtitle + " · 未添加账号", state: .notConfigured)]
         }
         keyedPlaceholder("minimax", "MiniMax", "Token Plan · 直连", cfg.minimax)
         keyedPlaceholder("deepseek", "DeepSeek", "开放平台余额", cfg.deepseek)
         keyedPlaceholder("kimi", "Kimi", "Coding Plan", cfg.kimi)
         keyedPlaceholder("grok", "Grok", "xAI", cfg.grok)
-        // Codex:启用且无账号时回退本机 ~/.codex(有实际条目),仅停用时放占位
-        if !cfg.codex.enabled {
-            byFamily["codex"] = [ProviderStatus(id: "codex", name: "Codex", subtitle: "ChatGPT 订阅", state: .notConfigured)]
-        }
+        // Codex:启用且无账号时回退本机 ~/.codex(有实际条目),停用则不显示
+        keyedPlaceholder("codex", "Codex", "ChatGPT 订阅", cfg.codex)
         return normalizedOrder(cfg.providerOrder).flatMap { byFamily[$0] ?? [] }
     }
 }

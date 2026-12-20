@@ -70,9 +70,11 @@ public final class Store: ObservableObject {
         // 追加未启用的占位,让总览可见
         let placeholders = ProviderRegistry.placeholderStatuses(for: config)
         let activeIds = providers.map(\.id)
-        // 多条目模式下占位 id(无冒号)与活动条目 id(家族:aid)不同名,家族激活后旧占位需显式清掉
-        let activeFamilies = Set(activeIds.compactMap { $0.split(separator: ":", maxSplits: 1).first.map(String.init) })
-        statuses.removeAll { $0.id.firstIndex(of: ":") == nil && activeFamilies.contains($0.id) }
+        // 多条目模式下占位 id(无冒号)与活动条目 id(家族:aid)不同名,家族激活后旧占位需显式清掉;
+        // 开关关掉的家不再产生占位,旧占位也在此清掉——无冒号且不在「想要的占位」里的,都是过期占位。
+        // 带冒号的账号卡不在此处理(查询失败时窗口可能为空,但不能误删)
+        let wantedPlaceholders = Set(placeholders.map(\.id))
+        statuses.removeAll { !$0.id.contains(":") && !wantedPlaceholders.contains($0.id) }
         let known = Set(statuses.map(\.id))
         let extra = placeholders.filter { !activeIds.contains($0.id) && !known.contains($0.id) }
         statuses.append(contentsOf: extra)
@@ -171,13 +173,12 @@ public final class Store: ObservableObject {
         var merged: [ProviderStatus] = []
         let byId = Dictionary(results.map { ($0.1.id, $0.1) }, uniquingKeysWith: { first, _ in first })
         merged = list.compactMap { byId[$0.id] }
-        // 保留未启用的家族占位;多条目(中转站/账号,id 含 ":")只由 list 提供,
-        // 停用/移除即不残留;家族已有活动条目时旧占位也一并清掉
-        let activeFamilies = Set(list.compactMap { $0.id.split(separator: ":", maxSplits: 1).first.map(String.init) })
+        // 保留当前配置下应该存在的占位卡(开关开着但没加账号的家);
+        // 多条目(中转站/账号,id 含 ":")只由 list 提供,停用/移除即不残留;
+        // 开关关掉的家不产生占位,旧占位也不保留
+        let wantedPlaceholders = Set(ProviderRegistry.placeholderStatuses(for: config).map(\.id))
         merged.append(contentsOf: statuses.filter {
-            !$0.id.contains(":")
-                && !activeFamilies.contains($0.id)
-                && $0.windows.isEmpty
+            !$0.id.contains(":") && wantedPlaceholders.contains($0.id) && $0.windows.isEmpty
         })
         statuses = merged
         lastRefresh = started

@@ -55,18 +55,14 @@ struct MenuBarIcon: View {
     let signal: Store.AccountSignalTuple
 
     var body: some View {
-        HStack(spacing: 1) {
-            half(MenuBarIcon.color(signal.low))
-            half(MenuBarIcon.color(signal.high))
-        }
-        .frame(width: 18, height: 13)
-        .help(hoverText)
-    }
-
-    private func half(_ color: Color) -> some View {
-        RoundedRectangle(cornerRadius: 2)
-            .fill(color)
-            .frame(width: 8.5, height: 13)
+        // MenuBarExtra 的 label 默认被系统当模板图标渲染(自定义颜色被抹成单色),
+        // 必须先画成位图再用 .renderingMode(.original) 才能保留橙 / 绿 / 红
+        Image(nsImage: MenuBarIcon.render(low: signal.low, high: signal.high))
+            .renderingMode(.original)
+            // MenuBarExtra 不采用 NSImage 自带的逻辑尺寸,会按像素原样摆(显示成 2 倍大),
+            // 这里显式限定为设计尺寸
+            .frame(width: MenuBarIcon.width, height: MenuBarIcon.height)
+            .help(hoverText)
     }
 
     /// 悬停明细:每账号一行,最紧张(最低)的排最前
@@ -78,13 +74,55 @@ struct MenuBarIcon: View {
         return (["QuotaDeck · 左 = 最低,右 = 最高"] + lines).joined(separator: "\n")
     }
 
-    /// 与面板进度条同一套阈值:≥50% 绿 / 20~50% 橙 / <20% 红 / 无数据 灰
-    static func color(_ f: Double?) -> Color {
-        guard let f else { return .gray }
-        if f < 0.2 { return .red }
-        if f < 0.5 { return .orange }
-        return .green
+    static let width: CGFloat = 18
+    static let height: CGFloat = 13
+
+    /// 画左右对半的两块(左最低 / 右最高)。
+    /// 坑:菜单栏状态项是按图像的像素数摆放的,不用 NSImage 的逻辑尺寸——
+    /// 画成 2x(36 像素)就会显示成 36pt 宽。所以画布直接用 1x,像素数 = 逻辑点数。
+    /// 图标是两个纯色块,没有细节,1x 看不出差别。
+    static func render(low: Double?, high: Double?) -> NSImage {
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(width), pixelsHigh: Int(height), bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return NSImage(size: NSSize(width: width, height: height)) }
+        rep.size = NSSize(width: width, height: height)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        // 坐标单位是「点」,此处 1 点 = 1 像素
+        let gap: CGFloat = 1.5
+        let halfW = (width - gap) / 2
+        nsColor(low).setFill()
+        NSBezierPath(roundedRect: CGRect(x: 0, y: 0, width: halfW, height: height), xRadius: 2, yRadius: 2).fill()
+        nsColor(high).setFill()
+        NSBezierPath(roundedRect: CGRect(x: halfW + gap, y: 0, width: halfW, height: height), xRadius: 2, yRadius: 2).fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.addRepresentation(rep)
+        // 明确声明不是模板图:否则菜单栏会把它抹成单色(跟随菜单栏前景色),橙绿红全丢
+        image.isTemplate = false
+        return image
     }
+
+    /// 与面板进度条同一套阈值:≥50% 绿 / 20~50% 橙 / <20% 红 / 无数据 灰。
+    /// 用明确 RGB 而非 SwiftUI 动态色——位图绘制时拿不到动态色的实际值
+    static func color(_ f: Double?) -> NSColor {
+        guard let f else {
+            return NSColor(srgbRed: 0.55, green: 0.58, blue: 0.60, alpha: 1)   // 灰
+        }
+        if f < 0.2 {
+            return NSColor(srgbRed: 1.00, green: 0.23, blue: 0.19, alpha: 1)   // 红
+        }
+        if f < 0.5 {
+            return NSColor(srgbRed: 1.00, green: 0.58, blue: 0.00, alpha: 1)   // 橙
+        }
+        return NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1)       // 绿
+    }
+
+    private static func nsColor(_ f: Double?) -> NSColor { color(f) }
 }
 
 // MARK: - 菜单栏下拉面板
