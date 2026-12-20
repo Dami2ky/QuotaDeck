@@ -22,16 +22,32 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>CFBundleName</key>            <string>QuotaDeck</string>
     <key>CFBundleDisplayName</key>     <string>QuotaDeck</string>
     <key>CFBundleIdentifier</key>      <string>com.damien.quotadeck</string>
-    <key>CFBundleVersion</key>         <string>0.3.0</string>
-    <key>CFBundleShortVersionString</key> <string>0.3.0</string>
+    <key>CFBundleVersion</key>         <string>0.3.1</string>
+    <key>CFBundleShortVersionString</key> <string>0.3.1</string>
     <key>CFBundlePackageType</key>     <string>APPL</string>
     <key>CFBundleExecutable</key>      <string>QuotaDeck</string>
     <key>LSMinimumSystemVersion</key>  <string>14.0</string>
     <key>LSUIElement</key>             <true/>
     <key>NSHighResolutionCapable</key> <true/>
+    <key>CFBundleIconFile</key>        <string>AppIcon</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>      <string>com.damien.quotadeck.open</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>quotadeck</string></array>
+        </dict>
+    </array>
 </dict>
 </plist>
 EOF
+
+# 启动台图标:用系统通用应用图标占位(项目无自绘图标),避免启动台里显示空白
+GENERIC=$(find /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources -name "GenericApplicationIcon.icns" 2>/dev/null | head -1)
+if [ -n "$GENERIC" ]; then
+    mkdir -p "$APP/Contents/Resources"
+    cp "$GENERIC" "$APP/Contents/Resources/AppIcon.icns"
+fi
 
 echo "==> 完成: $APP"
 echo "    安装到 ~/Applications: cp -R $APP ~/Applications/"

@@ -215,6 +215,42 @@ public final class Store: ObservableObject {
         return family + "·" + String(parts[1])
     }
 
+    // MARK: - 菜单栏双色图标信号
+
+    /// 一个 Coding Plan 账号的最紧张余量(5 小时窗与周窗取较低者);nil = 该账号无有效数据
+    public struct AccountSignal: Identifiable {
+        public var id: String
+        public var name: String
+        public var fraction: Double?
+        public var detail: String
+    }
+
+    /// 菜单栏图标信号:只看 Coding Plan 账号(充值余额类如 DeepSeek 不参与),排除中转站。
+    /// low / high 为各账号最紧张余量的最小 / 最大值;无任何有效数据时均为 nil
+    public struct AccountSignalTuple {
+        public var accounts: [AccountSignal]
+        public var low: Double?
+        public var high: Double?
+    }
+
+    public var menuBarSignal: AccountSignalTuple {
+        let accounts = statuses.compactMap { s -> AccountSignal? in
+            // 占位(无冒号 id)、中转站、充值余额类不参与配色
+            guard s.id.contains(":"), !s.id.hasPrefix("relay:") else { return nil }
+            let planWindows = s.windows.filter { $0.kind == .fiveHour || $0.kind == .weekly }
+            guard !planWindows.isEmpty else { return nil }
+            let worst = planWindows.compactMap(\.remainingFraction).min()
+            let detail = planWindows.map { w -> String in
+                let pct = w.remainingFraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "-"
+                let kind = w.kind == .weekly ? "周" : "5h"
+                return "\(kind) \(pct)"
+            }.joined(separator: " · ")
+            return AccountSignal(id: s.id, name: menuShortName(id: s.id, name: s.name), fraction: worst, detail: detail)
+        }
+        let fractions = accounts.compactMap(\.fraction)
+        return AccountSignalTuple(accounts: accounts, low: fractions.min(), high: fractions.max())
+    }
+
     /// 手动编辑配置后调用
     public func applyConfigChange() {
         rebuildProviders()
